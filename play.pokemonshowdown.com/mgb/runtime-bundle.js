@@ -26,6 +26,11 @@
 	/** Tiers (decision 0096): this build's formats, id -> tier name; empty without tiers. */
 	var bundleFormats = {};
 	var ownFormat = function (id) { return id === bundleFormatId || Object.prototype.hasOwnProperty.call(bundleFormats, id); };
+	/**
+	 * The format forms start in (decision 0117): the tier asked for (?tier=, the builder's "Test in sandbox"),
+	 * else OU when the metagame has it (OU is the main tier), else the first tier.
+	 */
+	var defaultFormatId = '';
 
 	var custom = {}; // speciesid -> { front, back, icon }
 	var engineSpecies = {}; // speciesid -> engine name ("Emberpup-Cnn")
@@ -258,6 +263,11 @@
 		bundleFormatId = bundle.formatId;
 		bundleFormats = {};
 		(bundle.formats || []).forEach(function (f) { bundleFormats[f.id] = f.tier; });
+		var asked = window.MGB_PLAY && window.MGB_PLAY.tier;
+		var ou = Object.keys(bundleFormats).filter(function (id) { return toID(bundleFormats[id]) === 'ou'; })[0];
+		// The first tier's format has no suffix, so a tier not found by suffix is the first one.
+		defaultFormatId = asked ? (ownFormat(bundleFormatId + 't' + asked) ? bundleFormatId + 't' + asked : bundleFormatId) : (ou || bundleFormatId);
+		window.MGB_DEFAULT_FORMAT = defaultFormatId;
 		migrateTeams();
 		// The team list may already have been drawn (e.g. the page opened on #teambuilder) before this
 		// bundle arrived; its cached icons are blanks for our species, so redraw them now.
@@ -409,6 +419,10 @@
 			if (!e || e.charAt(0) === ',') continue;
 			var name = e.lastIndexOf(',') >= 0 ? e.slice(0, e.lastIndexOf(',')) : e;
 			if (ownFormat(toID(name))) {
+				// The sandbox's formats are hidden from searching on the server (others mustn't see them); here, in the
+				// owner's own sandbox, they're what the Battle the bot menu picks from (decision 0117).
+				var code = parseInt(e.slice(e.lastIndexOf(',') + 1), 16);
+				if (window.MGB_PLAY && window.MGB_PLAY.sandbox && !isNaN(code)) e = name + ',' + (code | 2).toString(16);
 				keep.push(e);
 				if (window.MGB_TEXT) window.MGB_TEXT.add(makeMap(name));
 			}
@@ -432,7 +446,11 @@
 			PS.mainmenu.parseFormats(lastFormats);
 		} else if (window.BattleFormats) {
 			for (var id in BattleFormats) if (!ownFormat(id)) delete BattleFormats[id];
-			for (var own in BattleFormats) if (window.MGB_TEXT) window.MGB_TEXT.add(makeMap(BattleFormats[own].name));
+			for (var own in BattleFormats) {
+				if (window.MGB_TEXT) window.MGB_TEXT.add(makeMap(BattleFormats[own].name));
+				// The owner's own sandbox: its tiers are what Battle the bot picks from (decision 0117), as in filterFormats.
+				if (window.MGB_PLAY.sandbox) BattleFormats[own].searchShow = true;
+			}
 		}
 		if (window.PS && PS.mainmenu) PS.mainmenu.update(null);
 	}
@@ -444,13 +462,13 @@
 		};
 	}
 
-	// Forms default to this metagame's format instead of upstream's random battle.
+	// Forms default to this metagame's format (its OU, decision 0117) instead of upstream's random battle.
 	if (window.MGB_PLAY && window.TeamForm) {
 		var origRender = TeamForm.prototype.render;
 		TeamForm.prototype.render = function () {
 			// Before upstream's render picks its random-battle default (empty format), or after it did.
 			if (bundleFormatId && !this.props.format && (!this.format ||
-				(window.BattleFormats && !BattleFormats[toID(this.format.split('@@@')[0])]))) this.format = bundleFormatId;
+				(window.BattleFormats && !BattleFormats[toID(this.format.split('@@@')[0])]))) this.format = defaultFormatId || bundleFormatId;
 			return origRender.apply(this, arguments);
 		};
 	}
@@ -544,7 +562,7 @@
 		var origCreate = TeambuilderRoom.prototype.createTeam;
 		TeambuilderRoom.prototype.createTeam = function (copyFrom) {
 			var team = origCreate.apply(this, arguments);
-			if (!copyFrom && bundleFormatId) team.format = bundleFormatId;
+			if (!copyFrom && bundleFormatId) team.format = defaultFormatId || bundleFormatId;
 			return team;
 		};
 	}

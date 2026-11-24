@@ -33,8 +33,30 @@
 	var playerChoice = ''; // the player's team against the bot: 'random' | 'selected' ('' = selected if they have one)
 	try { choice = localStorage.getItem(STORE) || 'random'; playerChoice = localStorage.getItem(PLAYER_STORE) || ''; } catch (e) {}
 
-	function ownTeams() {
-		return ((PS.teams && PS.teams.list) || []).filter(function (t) { return t.format === formatId && !t.isBox && t.packedTeam; });
+	/**
+	 * Tiers (decisions 0096, 0117): every tier is a format of its own. The bot plays the one picked in the main menu
+	 * (OU by default), builds its random team from that tier's species, and accepts a challenge in any of them.
+	 */
+	function formats() { return [formatId].concat(((bundle && bundle.formats) || []).map(function (f) { return f.id; }).filter(function (id) { return id !== formatId; })); }
+	function currentFormat() {
+		var el = document.querySelector('.mainmenu-left form button[name=format]');
+		var picked = el && el.value ? core.toID(el.value.split('@@@')[0]) : '';
+		return picked && formats().indexOf(picked) >= 0 ? picked : (window.MGB_DEFAULT_FORMAT || formatId);
+	}
+	/** The species a tier's format allows (engine ids), or null for one that allows them all. */
+	function allowedIn(format) {
+		var f = ((bundle && bundle.formats) || []).filter(function (x) { return x.id === format; })[0];
+		return f && f.species ? f.species : null;
+	}
+	/** Which of this metagame's formats a challenge is in: the longest id the text names (a tier's id extends the main one). */
+	function formatIn(text) {
+		return formats().filter(function (id) { return text.indexOf(id) >= 0; }).sort(function (a, b) { return b.length - a.length; })[0] || '';
+	}
+	var challenged = ''; // the format of the challenge the bot is accepting
+
+	function ownTeams(format) {
+		var f = format || currentFormat();
+		return ((PS.teams && PS.teams.list) || []).filter(function (t) { return t.format === f && !t.isBox && t.packedTeam; });
 	}
 	/** The bot's team for the next battle, or '' for a random one. Fixed teams use engine names like the owner's. */
 	function chosenTeam() {
@@ -43,7 +65,7 @@
 		if (choice === 'mirror') return lastOwnerTeam ? engine(lastOwnerTeam) : '';
 		if (choice.indexOf('team:') === 0) {
 			var name = choice.slice(5);
-			var t = ownTeams().filter(function (x) { return x.name === name; })[0];
+			var t = ownTeams(challenged || currentFormat()).filter(function (x) { return x.name === name; })[0];
 			return t ? engine(t.packedTeam) : '';
 		}
 		return '';
@@ -56,7 +78,7 @@
 
 	function log(msg) { console.log('[MGB bot] ' + msg); }
 	function send(room, text) { if (ws && ws.readyState === 1) ws.send((room || '') + '|' + text); }
-	function randomTeam() { return Teams.pack(core.randomTeam(bundle, { avoid: avoid, sets: approved })); }
+	function randomTeam(format) { return Teams.pack(core.randomTeam(bundle, { avoid: avoid, sets: approved, only: allowedIn(format || currentFormat()) })); }
 
 	/** The creator's approved sets (published metagames only), keyed by engine species id. */
 	function loadSets() {
@@ -84,9 +106,10 @@
 			connect();
 			return;
 		}
-		lastOwnerTeam = packedTeam || randomTeam();
+		var f = format || currentFormat();
+		lastOwnerTeam = packedTeam || randomTeam(f);
 		PS.send('/utm ' + lastOwnerTeam);
-		PS.send('/challenge ' + botName + ', ' + (format || formatId));
+		PS.send('/challenge ' + botName + ', ' + f);
 	}
 
 	function signIn() {
@@ -122,7 +145,7 @@
 	function selectedTeam() {
 		var el = document.querySelector('.mainmenu-left form button[name=team]');
 		var team = el && el.value ? PS.teams.byKey[el.value] : null;
-		return team && team.packedTeam && team.format === formatId ? team : null;
+		return team && team.packedTeam && team.format === currentFormat() ? team : null;
 	}
 	function playerTeamChoice() {
 		if (playerChoice === 'random' || playerChoice === 'selected') return playerChoice;
@@ -151,9 +174,9 @@
 				if (playerTeamChoice() === 'selected') {
 					var team = selectedTeam();
 					if (!team) { PS.alert('Pick a team above, or choose "Random team".', { parentElem: ev.currentTarget }); return; }
-					return battleBot(team.packedTeam, formatId, ev.currentTarget);
+					return battleBot(team.packedTeam, currentFormat(), ev.currentTarget);
 				}
-				battleBot('', formatId, ev.currentTarget);
+				battleBot('', currentFormat(), ev.currentTarget);
 			});
 			var select = box.querySelector('select');
 			select.addEventListener('change', function () {
@@ -204,7 +227,7 @@
 
 	function acceptWithNewTeam() {
 		var fixed = chosenTeam();
-		send('', '/utm ' + (fixed || randomTeam()));
+		send('', '/utm ' + (fixed || randomTeam(challenged)));
 		send('', '/accept ' + owner);
 		if (fixed) accepting = 1; // a fixed team won't change on retry: one try, then explain
 	}
@@ -232,7 +255,8 @@
 		case 'pm':
 			// An incoming challenge from the player: accept with a fresh team.
 			// Only the player's challenges in this tab's metagame (another tab may run another one).
-			if (/\/challenge\s/.test(parts.slice(4).join('|')) && core.toID(parts[2]) === core.toID(owner) && parts.slice(4).join('|').indexOf(formatId) >= 0) {
+			if (/\/challenge\s/.test(parts.slice(4).join('|')) && core.toID(parts[2]) === core.toID(owner) && formatIn(parts.slice(4).join('|'))) {
+				challenged = formatIn(parts.slice(4).join('|'));
 				accepting = 8;
 				acceptWithNewTeam();
 			}
@@ -293,6 +317,7 @@
 	function sandboxNews() {
 		var news = document.getElementById('room-news');
 		if (news) news.querySelector('.readable-bg').innerHTML = '<div class="newsentry"><h4>Sandbox: your draft vs the bot</h4>' +
+			((bundle.formats || []).length > 1 ? '<p>Each tier is its own format: pick the one to test under <strong>Format</strong>. The bot plays that tier too.</p>' : '') +
 			'<p>1. Open <strong>Teambuilder</strong> and make a team.</p><p>2. Back here, pick the team and press <strong>Battle the bot</strong>. ' +
 			'Press it again for another battle.</p><p>Under <strong>Bot\'s team</strong>, choose what the bot plays: a random team, the same team as yours, or one of your saved teams (good for testing how a creature holds up).</p>' +
 			'<p>The bot picks random moves. Nothing here is published.</p></div>';
@@ -323,7 +348,7 @@
 			owner = PS.user.name;
 			if (sandbox) { takeOverBattleButton(); connect(); return; }
 			// From the metagame page's "Battle the bot": start the first battle by itself, once.
-			if (MGB_PLAY.bot) setsLoaded.then(function () { battleBot(playerTeamChoice() === 'selected' && selectedTeam() ? selectedTeam().packedTeam : '', formatId); });
+			if (MGB_PLAY.bot) setsLoaded.then(function () { battleBot(playerTeamChoice() === 'selected' && selectedTeam() ? selectedTeam().packedTeam : '', currentFormat()); });
 		}, 500);
 	});
 })();

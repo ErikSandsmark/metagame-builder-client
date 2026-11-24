@@ -3,7 +3,7 @@
  * Used by mgb/bot.js in the play client and by vendor/showdown-server/mgb/test-bot-battle.mjs, so
  * the headless test plays exactly the bot that players meet.
  *
- * - randomTeam(bundle, opts): a legal-looking team from the metagame's client bundle, as set objects
+ * - randomTeam(bundle, opts): a legal-looking team from the metagame's client bundle (opts.only: the species a tier allows), as set objects
  *   (pack them with Teams.pack). A species with creator-approved sets (decision 0098) plays one of them;
  *   the rest get up to four random moves and a standard spread.
  * - choose(request): a random legal choice for a battle request, or '' when there is nothing to send.
@@ -60,7 +60,9 @@
 		var rnd = opts.random || Math.random;
 		var sets = opts.sets || {};
 		// Mega forms (decision 0076) aren't picked: a team has the species and its stone, the form comes in battle.
-		var ids = shuffle(Object.keys(bundle.species).filter(function (id) { return !avoid.species[id] && !bundle.species[id].megaOf; }), rnd);
+		// opts.only: the species a tier's format allows (decision 0096); none given, every species.
+		var only = opts.only ? new Set(opts.only) : null;
+		var ids = shuffle(Object.keys(bundle.species).filter(function (id) { return !avoid.species[id] && !bundle.species[id].megaOf && (!only || only.has(id)); }), rnd);
 		var size = Math.min(ids.length, (bundle.rules && bundle.rules.teamSize && bundle.rules.teamSize.max) || 6);
 		return ids.slice(0, size).map(function (id) {
 			var sp = bundle.species[id];
