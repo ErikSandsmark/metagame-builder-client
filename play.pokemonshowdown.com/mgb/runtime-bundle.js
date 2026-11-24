@@ -91,9 +91,13 @@
 		}
 	}
 
-	// Items (decision 0045): the teambuilder offers the frame generation's item list; items removed from
-	// the metagame leave it, and items added from other generations come first. Items outside the list
-	// show as illegal, matching the server (removed items are banned, added ones enabled in the mod).
+	// Items (decisions 0045, 0118): the teambuilder offers the frame generation's item list, in this order:
+	//  1. Popular in Gen N: the client's own list of what's played most in that generation (Leftovers, Choice Band…);
+	//  2. Added to this metagame: items from other generations;
+	//  3. the rest of the useful items, grouped by what they're good for (decision 0091);
+	//  4. Rarely useful: what the client counts as usually useless or useless (most berries in Gen 3, fossils, balls).
+	// Suggestions for the set (by its ability and moves) come above all of these (BattleItemSearch, below).
+	// Items removed from the metagame leave the list; items outside it show as illegal, matching the server.
 	function applyItems(bundle) {
 		var it = bundle.items;
 		// The metagame's own items (Mega stones, decision 0076): plain data the client shows and offers.
@@ -105,30 +109,33 @@
 		var tables = window.BattleTeambuilderTable;
 		var table = bundle.gen < 9 ? tables['gen' + bundle.gen] : tables;
 		if (!it || !table) return;
-		var rows = table.itemSet || (table.items || []).map(function (r) { return typeof r === 'string' ? ['item', r] : [r[0], r[1]]; });
+		// The client's own list, with its sections, kept as it came: a later bundle (a new version) starts from it again.
+		if (!table.mgbItems) table.mgbItems = table.itemSet || (table.items || []).map(function (r) { return typeof r === 'string' ? ['item', r] : [r[0], r[1]]; });
+		var section = {}, current = '';
+		table.mgbItems.forEach(function (r) { if (r[0] === 'header') current = r[1]; else if (r[0] === 'item') section[r[1]] = current; });
 		var removed = {};
 		(it.removed || []).forEach(function (id) { removed[id] = true; });
-		rows = rows.filter(function (r) { return !(r[0] === 'item' && removed[r[1]]); });
-		// Drop headers whose section is now empty.
-		rows = rows.filter(function (r, i) { return r[0] !== 'header' || (i + 1 < rows.length && rows[i + 1][0] !== 'header'); });
 		var added = (it.added || []).filter(function (id) { return !removed[id]; });
-		// Grouped by what they're good for (decision 0091): Healing, More damage, Choice… in the builder's order, each
-		// item under its first group; the rest last. Items added to the metagame still come first.
+		var addedSet = {};
+		added.forEach(function (id) { addedSet[id] = true; });
+		var items = table.mgbItems.filter(function (r) { return r[0] === 'item' && !removed[r[1]] && !addedSet[r[1]]; }).map(function (r) { return r[1]; });
+		var popular = items.filter(function (id) { return /^popular/i.test(section[id] || ''); });
+		var rarely = items.filter(function (id) { return /useless|unreleased/i.test(section[id] || ''); });
+		var rest = items.filter(function (id) { return popular.indexOf(id) < 0 && rarely.indexOf(id) < 0; });
+		var rows = [];
+		var block = function (title, ids) { if (ids.length) rows = rows.concat([['header', title]], ids.map(function (id) { return ['item', id]; })); };
+		block('Popular in Gen ' + bundle.gen, popular);
+		block('Added to this metagame', added);
+		// Grouped by what they're good for (decision 0091), in the builder's order, each item under its first group.
 		var kinds = it.kinds || {}, labels = it.kindLabels || {};
 		if (Object.keys(labels).length) {
-			var addedSet = {};
-			added.forEach(function (id) { addedSet[id] = true; });
-			var items = rows.filter(function (r) { return r[0] === 'item' && !addedSet[r[1]]; });
-			var grouped = [];
-			Object.keys(labels).forEach(function (k) {
-				var list = items.filter(function (r) { return (kinds[r[1]] || [])[0] === k; });
-				if (list.length) grouped = grouped.concat([['header', labels[k]]], list);
-			});
-			var other = items.filter(function (r) { return !(kinds[r[1]] || []).length; });
-			if (other.length) grouped = grouped.concat([['header', 'Other items']], other);
-			rows = grouped;
-		}
-		if (added.length) rows = [['header', 'Added to this metagame']].concat(added.map(function (id) { return ['item', id]; }), rows);
+			// Most useful first, berries and species-only items last; groups this list doesn't know go after it.
+			var order = ["damage", "choice", "bulk", "healing", "survive", "status-cure", "status-orb", "speed", "field", "switching", "accuracy", "trigger", "trapping", "pinch", "berry", "exclusive"];
+			var keys = Object.keys(labels).sort(function (x, y) { var i = order.indexOf(x), j = order.indexOf(y); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j); });
+			keys.forEach(function (k) { block(labels[k], rest.filter(function (id) { return (kinds[id] || [])[0] === k; })); });
+			block('Other items', rest.filter(function (id) { return !(kinds[id] || []).length; }));
+		} else block('Items', rest);
+		block('Rarely useful', rarely);
 		table.itemSet = rows;
 		table.items = null;
 	}
