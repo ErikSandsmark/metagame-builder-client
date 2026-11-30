@@ -403,7 +403,9 @@
 	Dex.getTeambuilderSprite = function (pokemon) {
 		var c = pokemon && custom[speciesId(pokemon.species || pokemon)];
 		if (!c) return origTbSprite.apply(this, arguments);
-		return 'background-image:url(' + (pokemon.shiny && c.shinyFront ? c.shinyFront : c.front) + ');background-position:center;background-size:contain;background-repeat:no-repeat';
+		// Where the client puts its own 96px sprites (10px 5px in the set's box), not centred: the box is the whole
+		// set row (Details, Moves, Stats), so a centred sprite ended up behind the Details column.
+		return 'background-image:url(' + (pokemon.shiny && c.shinyFront ? c.shinyFront : c.front) + ');background-position:10px 5px;background-size:96px 96px;background-repeat:no-repeat';
 	};
 
 	var origIcon = Dex.getPokemonIcon;
