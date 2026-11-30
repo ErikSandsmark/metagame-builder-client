@@ -127,14 +127,23 @@
 			battleBot(team.packedTeam, format, parentElem);
 		};
 		// Relabel the button and add the "Bot's team" picker (the client re-renders the menu, so both
-		// are re-applied whenever it redraws).
+		// are re-applied whenever it redraws). The label is swapped by CSS, not by replacing the button's
+		// children: the client keeps its own text nodes and redrew them beside ours ("Battle the bot" and
+		// "Battle!" in one button).
+		if (!document.getElementById('mgb-bot-label')) {
+			var css = document.createElement('style');
+			css.id = 'mgb-bot-label';
+			css.textContent = 'button.mainmenu1[data-mgb=bot] > * { display: none !important; }' +
+				'button.mainmenu1[data-mgb=bot]::before { content: "Battle the bot"; display: block; font-weight: bold; }' +
+				'button.mainmenu1[data-mgb=bot]::after { content: "Your team vs random moves"; display: block; font-size: 9pt; }';
+			document.head.appendChild(css);
+		}
 		var relabel = function () {
 			var b = document.querySelector('button.mainmenu1');
-			if (!b || b.disabled) return;
-			if (b.getAttribute('data-mgb') !== 'bot') {
-				b.setAttribute('data-mgb', 'bot');
-				b.innerHTML = '<strong>Battle the bot</strong><br /><small>Your team vs random moves</small>';
-			}
+			if (!b) return;
+			// Only the ready button: "Connecting..." and the like keep the client's own text.
+			if (b.disabled) { if (b.hasAttribute('data-mgb')) b.removeAttribute('data-mgb'); return; }
+			if (b.getAttribute('data-mgb') !== 'bot') b.setAttribute('data-mgb', 'bot');
 			var form = b.closest('form');
 			if (form && !document.getElementById('mgb-botteam')) form.appendChild(botTeamPicker());
 		};
