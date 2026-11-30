@@ -246,6 +246,17 @@
 			}
 			for (var mod3 in Dex.moddedDexes) delete Dex.moddedDexes[mod3].cache.Moves[id];
 		});
+		// Later moves as they are in this generation (a retype, Gen 1-3's category by type): not "changed moves",
+		// just what the battle uses, so tooltips and the move buttons match it.
+		Object.keys(bundle.moveLooks || {}).forEach(function (id) {
+			if (window.BattleMovedex[id]) Object.assign(window.BattleMovedex[id], bundle.moveLooks[id]);
+			var tables = window.BattleTeambuilderTable || {};
+			for (var key in tables) {
+				var moveData = tables[key] && tables[key].overrideMoveData;
+				if (moveData && moveData[id]) Object.assign(moveData[id], bundle.moveLooks[id]);
+			}
+			for (var mod4 in Dex.moddedDexes) delete Dex.moddedDexes[mod4].cache.Moves[id];
+		});
 		applyTypes(bundle);
 		applyItems(bundle);
 		rules = bundle.rules || { teamSize: { min: 1, max: 6 }, level: 100, speciesClause: true };
