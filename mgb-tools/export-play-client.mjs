@@ -9,6 +9,7 @@
  *
  * Usage: node apps/web/scripts/export-play-client.mjs   (after building the client, see CLAUDE.md)
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,7 +62,15 @@ copy(path.join(SRC, 'src/battle-log-misc.js'), path.join(DEST, 'src/battle-log-m
 for (const f of DATA) copy(path.join(SRC, 'data', f), path.join(DEST, 'data', f), localise(f));
 copyDir('fx', r => !FX_EXCLUDE.test(path.basename(r)));
 copyDir('mgb', r => r !== 'mgb/play.html');
-copy(path.join(SRC, 'mgb/client.html'), path.join(DEST, 'client.html'));
+// client.html asks for its scripts and styles with ?v=<content hash>: next.config.ts caches those for good, and the
+// next export changes the address of any file that changed.
+copy(path.join(SRC, 'mgb/client.html'), path.join(DEST, 'client.html'), html => html.replace(
+	/((?:src|href)=["']|linkStyle\(["'])([a-z0-9_./-]+\.(?:js|css|png))(?=["'])/gi,
+	(m, before, rel) => {
+		const file = path.join(DEST, rel);
+		if (rel.startsWith('/') || rel.includes('..') || !fs.existsSync(file)) return m; // routes (mgb-config.js) and outside links
+		return `${before}${rel}?v=${createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 10)}`;
+	}));
 
 // Our images at the paths the client asks for; everything else under sprites/ and fx/ falls back
 // to a neutral image through rewrites in next.config.ts.

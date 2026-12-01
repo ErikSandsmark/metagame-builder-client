@@ -119,6 +119,21 @@
 		else window.location.href = '/signin?next=' + encodeURIComponent(next);
 	}
 
+	/**
+	 * Calls fn after DOM changes under document.body, at most once per frame (before it is painted, so no flash of the
+	 * client's own label). Battle logs and animations change the DOM constantly; checking the menu on every mutation
+	 * cost a querySelector and a team scan each time (audit 2026-12-01).
+	 */
+	function observeBody(fn) {
+		var queued = false;
+		var run = function () { queued = false; fn(); };
+		new MutationObserver(function () {
+			if (queued) return;
+			queued = true;
+			(window.requestAnimationFrame || setTimeout)(run);
+		}).observe(document.body, { childList: true, subtree: true });
+	}
+
 	/** Sandbox: the main menu's Battle button challenges the bot instead of searching for an opponent. */
 	function takeOverBattleButton() {
 		var menu = PS.mainmenu;
@@ -147,7 +162,7 @@
 			var form = b.closest('form');
 			if (form && !document.getElementById('mgb-botteam')) form.appendChild(botTeamPicker());
 		};
-		new MutationObserver(relabel).observe(document.body, { childList: true, subtree: true });
+		observeBody(relabel);
 		relabel();
 	}
 
@@ -202,7 +217,7 @@
 			var want = hasTeams ? playerTeamChoice() : 'random';
 			if (select.value !== want) select.value = want;
 		};
-		new MutationObserver(place).observe(document.body, { childList: true, subtree: true });
+		observeBody(place);
 		place();
 	}
 
@@ -248,7 +263,9 @@
 			var body = new URLSearchParams({ act: 'botassertion', challstr: parts.slice(2).join('|') });
 			fetch(MGB_PLAY.authEndpoint, { method: 'POST', body: body, credentials: 'include' }).then(function (r) { return r.text(); }).catch(function (e) { log('bot sign-in failed: ' + e); return ''; }).then(function (t) {
 				if (t.charAt(0) !== ']') { log('no bot identity: ' + t); return; }
-				var data = JSON.parse(t.slice(1));
+				var data;
+				try { data = JSON.parse(t.slice(1)); } catch (e) { log('bad bot identity: ' + e); return; }
+				if (!data || typeof data.name !== 'string' || typeof data.assertion !== 'string') { log('no bot identity'); return; }
 				botName = data.name;
 				send('', '/trn ' + data.name + ',0,' + data.assertion);
 			});

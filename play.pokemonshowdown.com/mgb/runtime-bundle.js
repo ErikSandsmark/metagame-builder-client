@@ -20,7 +20,23 @@
 	'use strict';
 
 	var params = new URLSearchParams(location.search.replace(/^\?~~[^&]*&?/, '?'));
+	/**
+	 * A bundle runs as data in our origin's page, so only our own origin's are loaded: same origin, or (local dev,
+	 * play.html on :8080 with the web app on :3100) a local page loading from a local host. Otherwise
+	 * /play/client.html?mgb=https://elsewhere/... would load anyone's bundle under our name (audit 2026-12-01).
+	 */
+	var LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/;
+	function allowedUrl(u) {
+		try {
+			var url = new URL(u, location.href);
+			if (url.origin === location.origin) return url.href;
+			if (LOCAL.test(location.hostname) && LOCAL.test(url.hostname) && /^https?:$/.test(url.protocol)) return url.href;
+		} catch (e) {}
+		console.warn('[MGB] bundle URL not allowed (not this site): ' + u);
+		return null;
+	}
 	var bundleUrl = (window.MGB_PLAY && window.MGB_PLAY.bundleUrl) || params.get('mgb');
+	if (bundleUrl) bundleUrl = allowedUrl(bundleUrl);
 	if (!bundleUrl) return;
 	var bundleFormatId = '';
 	/** Tiers (decision 0096): this build's formats, id -> tier name; empty without tiers. */
