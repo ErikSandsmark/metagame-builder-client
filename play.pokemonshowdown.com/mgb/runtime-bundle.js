@@ -330,6 +330,17 @@
 			(editor.sets || []).forEach(function (set) { if (set && set !== current && set.species) taken[Dex.species.get(set.species).id] = true; });
 			return tierRows.filter(function (r) { return r[0] !== 'pokemon' || !taken[r[1]]; });
 		};
+		// Searching by name also lists the engine's own species that aren't in the metagame, under "Illegal" (an official
+		// Charizard next to the metagame's): leave those out. The metagame's own species outside this tier still show.
+		var origText = DexSearch.prototype.textSearch;
+		DexSearch.prototype.textSearch = function () {
+			var out = origText.apply(this, arguments);
+			var ts = this.typedSearch;
+			if (!ts || ts.searchType !== 'pokemon' || !Object.prototype.hasOwnProperty.call(formatKeys, ts.format)) return out;
+			out = out.filter(function (r) { return r[0] !== 'pokemon' || !!bundle.species[r[1]]; });
+			// A header left with nothing under it goes too.
+			return out.filter(function (r, i) { return r[0] !== 'header' || (out[i + 1] && out[i + 1][0] !== 'header'); });
+		};
 
 		// Items to suggest for the set (decision 0091): by its ability and moves (Guts: Flame Orb; Drought: Heat Rock;
 		// Shell Smash: White Herb), first, when the metagame offers them.
