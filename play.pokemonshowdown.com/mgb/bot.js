@@ -7,12 +7,15 @@
  * and bot battles are challenges, so they are never rated (decision 0097).
  *
  * Sandbox (/m/<slug>/play?sandbox=1, the owner's draft): the main menu's Battle button becomes
- * "Battle the bot", with a "Bot's team" picker (a random team, the player's own, or a saved team).
+ * "Battle the bot".
  *
  * Published metagames: Battle! still finds a real opponent; a second button, "Battle the bot",
  * challenges the bot. The player plays a random team or the team selected above (picker under the
- * button); the bot always plays a random one, built from the creator's approved sets where a species
- * has some. With ?bot=1 (the metagame page's "Battle the bot"), the first battle starts by itself.
+ * button). With ?bot=1 (the metagame page's "Battle the bot"), the first battle starts by itself.
+ *
+ * Both have a "Bot's team" picker: a random team, the player's own, or one of their saved teams. A random
+ * team plays the creator's approved sets (decision 0098) where a species has some, only the set marked
+ * for the bot where the creator marked one.
  * The bot connects only when it is first needed.
  */
 (function () {
@@ -23,13 +26,13 @@
 
 	var bundle, formatId, ws, botName = '', owner = '', botReady = false, retries = 0, connecting = false;
 	var avoid = core.newAvoid();
-	var approved = {}; // engine species id -> approved sets (engine names)
+	var approved = {}; // engine species id -> approved sets (core.setsBySpecies)
 	var accepting = 0; // retries left while accepting the owner's challenge
 	var lastOwnerTeam = ''; // the team the owner challenged with ("Same as mine")
 	var pending = null; // a battle asked for while the bot was still connecting
 	var STORE = 'mgb-sandbox-botteam';
 	var PLAYER_STORE = 'mgb-bot-playerteam';
-	var choice = 'random'; // the bot's team in the sandbox: 'random' | 'mirror' | 'team:<name>'
+	var choice = 'random'; // the bot's team: 'random' | 'mirror' | 'team:<name>'
 	var playerChoice = ''; // the player's team against the bot: 'random' | 'selected' ('' = selected if they have one)
 	try { choice = localStorage.getItem(STORE) || 'random'; playerChoice = localStorage.getItem(PLAYER_STORE) || ''; } catch (e) {}
 
@@ -60,7 +63,6 @@
 	}
 	/** The bot's team for the next battle, or '' for a random one. Fixed teams use engine names like the owner's. */
 	function chosenTeam() {
-		if (!sandbox) return '';
 		var engine = window.MGB_ENGINE_TEAM || function (x) { return x; };
 		if (choice === 'mirror') return lastOwnerTeam ? engine(lastOwnerTeam) : '';
 		if (choice.indexOf('team:') === 0) {
@@ -78,21 +80,21 @@
 
 	function log(msg) { console.log('[MGB bot] ' + msg); }
 	function send(room, text) { if (ws && ws.readyState === 1) ws.send((room || '') + '|' + text); }
-	function randomTeam(format) { return Teams.pack(core.randomTeam(bundle, { avoid: avoid, sets: approved, only: allowedIn(format || currentFormat()) })); }
+	/** Sets from approved sets are as players see them (display names): the server gets engine names. */
+	function randomTeam(format) {
+		var engine = window.MGB_ENGINE_TEAM || function (x) { return x; };
+		return engine(Teams.pack(core.randomTeam(bundle, { avoid: avoid, sets: approved, only: allowedIn(format || currentFormat()) })));
+	}
 
-	/** The creator's approved sets (published metagames only), keyed by engine species id. */
+	/** The creator's approved sets, keyed by engine species id. The sandbox gets its owner's, checked against the draft. */
 	function loadSets() {
-		if (sandbox || !MGB_PLAY.slug || !window.Teams || !Teams.import) return Promise.resolve();
-		return fetch('/api/play/' + MGB_PLAY.slug + '/sets').then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
-			var engine = window.MGB_ENGINE_TEAM || function (x) { return x; };
+		if (!MGB_PLAY.slug || !window.Teams || !Teams.import) return Promise.resolve();
+		return fetch('/api/play/' + MGB_PLAY.slug + '/sets' + (sandbox ? '?sandbox=1' : ''), { credentials: 'include' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+			var list = [];
 			((data && data.sets) || []).forEach(function (text) {
-				try {
-					var set = Teams.unpack(engine(Teams.pack(Teams.import(text))))[0];
-					if (!set || !set.moves || !set.moves.length) return;
-					var id = toID(set.species);
-					(approved[id] = approved[id] || []).push(set);
-				} catch (e) {}
+				try { var set = Teams.import(text)[0]; if (set) list.push(set); } catch (e) {}
 			});
+			approved = core.setsBySpecies(bundle, list);
 			var n = Object.keys(approved).length;
 			if (n) log('random teams use the approved sets of ' + n + ' species');
 		}).catch(function () {});
@@ -193,6 +195,7 @@
 				'<p style="margin:6px 0 0;font-size:9pt"><label title="The team you play against the bot">Your team: ' +
 				'<select class="button" style="max-width:150px"><option value="random">Random team</option>' +
 				'<option value="selected">The team above</option></select></label></p>';
+			box.appendChild(botTeamPicker());
 			box.querySelector('button').addEventListener('click', function (ev) {
 				ev.preventDefault();
 				if (playerTeamChoice() === 'selected') {
@@ -221,11 +224,11 @@
 		place();
 	}
 
-	/** "Bot's team" (sandbox): Random / Same as mine / each saved team for this metagame. */
+	/** "Bot's team": Random / Same as mine / each saved team for this metagame. */
 	function botTeamPicker() {
 		var wrap = document.createElement('p');
 		wrap.id = 'mgb-botteam';
-		wrap.style.cssText = 'margin:8px 0 0;text-align:center;font-size:9pt';
+		wrap.style.cssText = (sandbox ? 'margin:8px 0 0;' : 'margin:4px 0 0;') + 'text-align:center;font-size:9pt';
 		wrap.innerHTML = '<label title="The team the bot battles with">Bot\'s team: <select class="button" style="max-width:140px"></select></label>';
 		var select = wrap.querySelector('select');
 		var fill = function () {
@@ -293,7 +296,7 @@
 			// Our team was rejected while accepting: leave out what was banned and try again.
 			if (accepting && /rejected|banned|can't learn|not allowed|illegal/i.test(text)) {
 				core.learnFromRejection(text, avoid);
-				var fixedTeam = sandbox && choice !== 'random';
+				var fixedTeam = choice !== 'random' && !!chosenTeam();
 				if (!fixedTeam && --accepting > 0) acceptWithNewTeam();
 				else {
 					accepting = 0;
@@ -345,7 +348,7 @@
 		if (news) news.querySelector('.readable-bg').innerHTML = '<div class="newsentry"><h4>Sandbox: your draft vs the bot</h4>' +
 			((bundle.formats || []).length > 1 ? '<p>Each tier is its own format: pick the one to test under <strong>Format</strong>. The bot plays that tier too.</p>' : '') +
 			'<p>1. Open <strong>Teambuilder</strong> and make a team.</p><p>2. Back here, pick the team and press <strong>Battle the bot</strong>. ' +
-			'Press it again for another battle.</p><p>Under <strong>Bot\'s team</strong>, choose what the bot plays: a random team, the same team as yours, or one of your saved teams (good for testing how a creature holds up).</p>' +
+			'Press it again for another battle.</p><p>Under <strong>Bot\'s team</strong>, choose what the bot plays: a random team (it uses your approved sets), the same team as yours, or one of your saved teams (good for testing how a creature holds up).</p>' +
 			'<p>The bot picks random moves. Nothing here is published.</p></div>';
 	}
 	function publicNews() {
@@ -354,7 +357,7 @@
 		if (!entry || document.getElementById('mgb-bot-news')) return;
 		var p = document.createElement('p');
 		p.id = 'mgb-bot-news';
-		p.innerHTML = '3. Nobody around? <strong>Battle the bot</strong> starts a battle at once, with a random team or yours. The bot picks random moves and the battle is unrated.';
+		p.innerHTML = '3. Nobody around? <strong>Battle the bot</strong> starts a battle at once, with a random team or yours. Under <strong>Bot\'s team</strong>, pick what the bot plays: a random team (using the creator\'s sets), the same as yours, or one of your saved teams. The bot picks random moves and the battle is unrated.';
 		var first = entry.querySelector('.newsentry');
 		(first || entry).appendChild(p);
 	}

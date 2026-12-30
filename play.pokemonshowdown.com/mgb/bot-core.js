@@ -3,6 +3,8 @@
  * Used by mgb/bot.js in the play client and by vendor/showdown-server/mgb/test-bot-battle.mjs, so
  * the headless test plays exactly the bot that players meet.
  *
+ * - setsBySpecies(bundle, sets): the creator's approved sets (set objects, as players see them) keyed by engine
+ *   species id, for randomTeam's opts.sets.
  * - randomTeam(bundle, opts): a legal-looking team from the metagame's client bundle (opts.only: the species a tier allows), as set objects
  *   (pack them with Teams.pack). A species with creator-approved sets (decision 0098) plays one of them;
  *   the rest get up to four random moves and a standard spread.
@@ -51,7 +53,28 @@
 	}
 
 	/**
-	 * opts.sets: engine species id -> list of set objects (engine names), the creator-approved sets.
+	 * The approved sets (decision 0098) keyed by engine species id. A set names its species as players see it: a
+	 * renamed custom species by its display name ("Caleb"), while the bundle is keyed by engine name
+	 * ("New-Species-Vcj"). Looking sets up by the name in the set found none for renamed species (NTBL, 2026-12-30).
+	 * Sets for a species the bundle doesn't have are left out.
+	 */
+	function setsBySpecies(bundle, sets) {
+		var byName = {};
+		Object.keys(bundle.species).forEach(function (id) { byName[toID(bundle.species[id].name)] = toID(bundle.species[id].name); });
+		Object.keys(bundle.species).forEach(function (id) {
+			var sp = bundle.species[id], shown = toID(sp.displayName);
+			if (shown && !byName[shown]) byName[shown] = toID(sp.name);
+		});
+		var out = {};
+		(sets || []).forEach(function (s) {
+			var id = s && s.moves && s.moves.length ? byName[toID(s.species)] : '';
+			if (id) (out[id] = out[id] || []).push(s);
+		});
+		return out;
+	}
+
+	/**
+	 * opts.sets: engine species id -> list of set objects, the creator-approved sets (from setsBySpecies).
 	 * opts.avoid: from newAvoid(), grown by learnFromRejection. opts.random: a () => [0, 1) source.
 	 */
 	function randomTeam(bundle, opts) {
@@ -129,5 +152,5 @@
 		return '';
 	}
 
-	return { toID: toID, newAvoid: newAvoid, spread: spread, randomTeam: randomTeam, learnFromRejection: learnFromRejection, choose: choose };
+	return { toID: toID, newAvoid: newAvoid, setsBySpecies: setsBySpecies, spread: spread, randomTeam: randomTeam, learnFromRejection: learnFromRejection, choose: choose };
 });
